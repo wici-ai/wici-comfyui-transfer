@@ -61,6 +61,7 @@ class Outbox:
     def __init__(self, root, db, owner=None):
         self.owner = owner
         self.root = Path(root).resolve()
+        self.root.mkdir(parents=True, exist_ok=True)
         self.db = db
         self.seen = set()
         self.output_hours = 24
@@ -205,3 +206,19 @@ class Outbox:
                     con.execute("DELETE FROM delivered WHERE id=?", (key,))
                 else:
                     con.execute("UPDATE delivered SET expires=0 WHERE id=?", (key,))
+
+
+def paired_markers(state):
+    """The public marker identifies a pairing, independent of its private key."""
+    markers = {}
+    for folder in (state / "clients").iterdir():
+        if folder.is_symlink() or not re.fullmatch("[a-f0-9]{32}", folder.name):
+            continue
+        source = folder / "instance"
+        if source.is_symlink() or not source.is_file():
+            raise ValueError("Missing or unsafe pairing marker")
+        marker = source.read_text(encoding="ascii").strip()
+        if not re.fullmatch("[a-f0-9]{32}", marker) or marker in markers.values():
+            raise ValueError("Invalid or duplicate pairing marker")
+        markers[folder.name] = marker
+    return markers

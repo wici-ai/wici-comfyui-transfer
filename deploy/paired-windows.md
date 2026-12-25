@@ -88,3 +88,37 @@ open across a device change cannot acquire another pairing.
 Node scripts run in this editor's browser origin. Install only trusted extensions.
 Cross-site browser subrequests and service worker registrations are rejected.
 Workflows and downloaded assets still belong to the Windows user's library.
+
+## Provision and verify separate pairings
+
+On an idle Box, run `python3 deploy/provision.py "$WICI_TRANSFER_STATE"`
+from this checkout once per **new** Windows pairing. Use the actual private
+state root of the installed relay. The command prints only the new client
+directory name. It does not enroll Windows, create an SSH tunnel, or replace
+an existing key. Transfer the receiver key privately to that account, set
+the profile instance to the matching marker, and keep the SSH private key
+on Windows. Restart the idle relay after provisioning. OTA stages runtime
+files separately and must preserve this state. Leave standalone all-output
+delivery disabled.
+
+Each pairing has its own workspace. Check that the two loopback
+`/wici/transfer/instance` results match their respective profiles and differ
+from one another. The receiver validates both the workflow challenge and
+the public marker. Older relays supply the marker in a second request.
+If verification fails, check the selected device, SSH host pin, key and
+instance together. Do not copy a working profile from another PC.
+
+On each idle Windows test PC with Infer running and the Device524 GPU
+test node installed on the Box, run `tests/live-receiver.ps1 -Scope <scope>`
+in PowerShell. This temporarily stops the matching scheduled task, uses
+the checkout with Infer's Node runtime, submits a real image and prints
+its SHA-256, then starts the original task again. Compare the hash with
+that pairing's delivered record. Using the same Node runtime, run
+`node tests/live-pair.cjs <scope> <other-delivered-id> <other-sha256>`
+on both machines. Expect HTTP and WebSocket recovery after a marker
+mismatch, 404 for foreign files and 409 for foreign acknowledgements.
+
+Before a restart, run `python3 -m deploy.provision --check "$WICI_TRANSFER_STATE"`
+from the checkout root. This read-only audit checks private permissions,
+keys and markers and prints only the number of pairings. Compare it with
+the expected number of enrolled accounts.

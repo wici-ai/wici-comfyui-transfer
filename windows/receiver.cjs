@@ -176,7 +176,7 @@ async function main() {
          '-o','ConnectTimeout=8','-i',prefix+'.tunnel','-L','127.0.0.1:'+TUNNEL+':127.0.0.1:8189',
          'wici@'+profile.host],{windowsHide:true,stdio:'ignore'});
       tunnel.on('error',e => console.error(e.code));
-      tunnel.once('close',() => setTimeout(start,5000));
+      tunnel.once('close',() => { files.emit('pairing-lost'); setTimeout(start,5000); });
     };
     start();
     process.on('exit',() => tunnel?.kill());
@@ -184,7 +184,7 @@ async function main() {
   const files = editor(async () => {
     if (managed) await storage();
     return path.join(root,'workflows');
-  }, key, TUNNEL, profile ? {request} : null);
+  }, key, TUNNEL, profile ? {request, instance:profile.instance} : null);
   const listen = p => new Promise((resolve,reject) => {
     files.once('error',reject);
     files.listen(p,'127.0.0.1',() => {files.off('error',reject); resolve();});
@@ -225,7 +225,10 @@ async function main() {
   for (;;) {
     try {
       await storage();
-      if (profile && !await paired(TUNNEL,key)) throw Error('Pairing failed');
+      if (profile && !await paired(TUNNEL,key,profile.instance).catch(() => false)) {
+        files.emit('pairing-lost');
+        throw Error('Pairing failed');
+      }
       const items = await (await request('/pending?after=' + after)).json();
       if (!Array.isArray(items)) throw Error('Invalid response');
       await status(items.length ? 'Saving results…' : 'Connected');
