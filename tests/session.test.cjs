@@ -33,3 +33,41 @@ test('relay closes on a changed workspace before forwarding any editor data', as
   await once(next,'close').catch(error => assert.equal(error.code, 'ECONNRESET'));
   assert.equal(exposed,false);
 });
+
+test('accepts only the pinned editor upgrade, rejects a non-upgrade and malformed identity', async t => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const folder = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'editor-tls-'));
+  t.after(() => fs.rmSync(folder,{recursive:true,force:true}));
+  const file = name => path.join(folder,name);
+  fs.writeFileSync(file('cert.cnf'), '[req]\ndistinguished_name=dn\nx509_extensions=ext\n[dn]\n[ext]\nsubjectAltName=DNS:host.wici.box\n');
+  require('node:child_process').execFileSync('openssl', ['req','-x509','-newkey','rsa:2048','-nodes',
+    '-config',file('cert.cnf'),'-keyout',file('key'),'-out',file('cert'),'-days','1','-subj','/CN=host.wici.box'],{stdio:'ignore'});
+  const caPem = fs.readFileSync(file('cert'),'utf8');
+  const server = require('node:https').createServer({key:fs.readFileSync(file('key')),cert:caPem});
+  const sockets = new Set();
+  server.on('upgrade', (req,socket) => {
+    sockets.add(socket);
+    socket.on('error', () => socket.destroy());
+    assert.equal(req.url,'/v1/device/app-packages/comfyui/editor');
+    assert.equal(req.headers.upgrade,'wici-comfy-v1');
+    assert.equal(socket.getProtocol(),'TLSv1.3');
+    const auth = req.headers.authorization;
+    if (auth === 'Bearer rejected') return socket.end('HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\n\r\n');
+    const instance = auth === 'Bearer mismatch' ? 'short' : 'a'.repeat(32);
+    socket.write('HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: wici-comfy-v1\r\n' +
+      'X-WiCi-Instance: ' + instance + '\r\nX-WiCi-Receiver: ' + 'b'.repeat(64) + '\r\n\r\n');
+  });
+  server.listen(0,'127.0.0.1');
+  await once(server,'listening');
+  t.after(() => {for (const socket of sockets) socket.destroy(); server.close();});
+  const open = (token,ca=caPem) => connectEditor({host:'127.0.0.1',caPem:ca,token},server.address().port);
+  await assert.rejects(open('bad token'),/verified session/);
+  await assert.rejects(open('no-trust','-----BEGIN CERTIFICATE-----'),/unavailable/);
+  await assert.rejects(open('rejected'),/unavailable/);
+  await assert.rejects(open('mismatch'),/unavailable/);
+  const connected = await open('verified');
+  assert.equal(connected.instance,'a'.repeat(32));
+  assert.equal(connected.key,'b'.repeat(64));
+  connected.socket.destroy();
+});
