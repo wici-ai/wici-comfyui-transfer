@@ -1,6 +1,6 @@
 # WiCi Transfer for ComfyUI
 
-For Windows Infer with shared image and video bridges, follow the [paired deployment guide](deploy/paired-windows.md). It covers the device-specific editor, automatic startup, task isolation, native uploads, output folders and cleanup. The paired runtime uses a per-client storage policy with free-space checks, receipts and recovery for new job-scoped PNGs. Deploy the matching Box editor and Infer receiver together. The standalone instructions below describe the older dedicated single-user configuration.
+In Windows Infer, install or open ComfyUI from Creative AI on the connected Box. The native receiver uses the existing verified Infer session and closes when that session ends. Keep Infer open for delivery. The public node runs in the editor worker. The Box service owns authenticated delivery and storage limits. The [manual SSH profile](deploy/paired-windows.md) and standalone instructions below are for development only.
 
 ## Use native workflows
 
