@@ -1,3 +1,5 @@
+For production, open the editor from Infer. It owns the pinned Box session and closes the receiver when the selected Box changes. The independent SSH setup below is for development and debugging only. Never ship private profiles.
+
 # Paired Windows workspaces
 
 Use the package from `wici-box/system/bootstrap/applications/comfyui`.

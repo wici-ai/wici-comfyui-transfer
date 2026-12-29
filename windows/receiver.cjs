@@ -103,7 +103,11 @@ async function main() {
   if (scope && !/^[a-f0-9]{16,64}$/.test(scope)) throw Error('Invalid device scope');
   const config = path.join(require('node:os').homedir(), '.ssh', 'wici-comfy');
   const prefix = path.join(config, scope);
-  const profile = scope ? JSON.parse(await readFile(prefix + '.json','utf8')) : null;
+  const viaInfer = process.argv[3] === '--infer-session';
+  if (viaInfer && !scope) throw Error('Missing Infer scope');
+  const relay = viaInfer ? await require('./session.cjs').fromInfer() : null;
+  const profile = relay ? {port: require('node:crypto').randomInt(49152,65536),
+    instance:relay.instance, tunnelPort:relay.tunnelPort} : scope ? JSON.parse(await readFile(prefix + '.json','utf8')) : null;
   // Task Scheduler can stop the hidden shell without terminating its children.
   // Release the lock even during a stalled download. The partial file is resumable.
   if (process.platform === 'win32') {
@@ -127,7 +131,7 @@ async function main() {
       }
     }
   }
-  const managed = process.argv[3] === '--managed';
+  const managed = viaInfer || process.argv[3] === '--managed';
   if (managed && !profile) throw Error('Missing device profile');
   const installRoot = path.resolve(__dirname, '..');
   let root;
@@ -154,17 +158,17 @@ async function main() {
   }
   await storage();
   const status = async message => {
-    if (!scope) return;
+    if (!scope || viaInfer) return;
     await fs.promises.writeFile(prefix + '.status.json', JSON.stringify({message,root,managed,time:Date.now()}));
   };
   const keyPath = scope ? prefix + '.receiver' :
     path.join(process.env.LOCALAPPDATA, 'WiCi Infer', 'ComfyTransfer', 'receiver.key');
-  const key = (await readFile(keyPath, 'ascii')).trim();
+  const key = relay?.key ?? (await readFile(keyPath, 'ascii')).trim();
   if (!hex.test(key)) throw Error('Receiver key missing');
   const {editor, PORT, TUNNEL: defaultTunnel, paired} = require('./proxy.cjs');
   const TUNNEL = profile?.tunnelPort ?? defaultTunnel;
   let tunnel;
-  if (profile) {
+  if (profile && !viaInfer) {
     if (net.isIPv4(profile.host) === false || !/^[0-9a-f]{32}$/.test(profile.instance) ||
         ![profile.port,TUNNEL].every(p => Number.isInteger(p) && p > 1023 && p < 65536 && p !== 8188))
       throw Error('Invalid tunnel configuration');
@@ -205,7 +209,10 @@ async function main() {
     }
     if (!selected) throw Error('No private editor port available');
   }
-  if (profile && files.address().port !== profile.port) {
+  if (viaInfer) {
+    if (!await paired(TUNNEL, key, profile.instance)) throw Error('Workspace identity mismatch');
+    console.log('editor-ready ' + files.address().port + ' ' + profile.instance);
+  } else if (profile && files.address().port !== profile.port) {
     profile.port = files.address().port;
     await fs.promises.writeFile(prefix+'.json.new',JSON.stringify(profile),{flag:'wx'});
     await fs.promises.rename(prefix+'.json.new',prefix+'.json');
