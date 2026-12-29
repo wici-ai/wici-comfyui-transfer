@@ -71,3 +71,28 @@ test('accepts only the pinned editor upgrade, rejects a non-upgrade and malforme
   assert.equal(connected.key,'b'.repeat(64));
   connected.socket.destroy();
 });
+
+test('a failed upstream connection never accepts editor data', async t => {
+  let first = true;
+  const relay = await localEditor({}, async () => {
+    if (!first) throw Error('session expired');
+    first = false;
+    return {instance:'a'.repeat(32), key:'b'.repeat(64), socket:new net.Socket()};
+  });
+  t.after(() => relay.listener.close());
+  const client = net.connect(relay.tunnelPort,'127.0.0.1');
+  const closed = once(client,'close');
+  await closed;
+  assert.equal(client.bytesRead,0);
+});
+
+test('Infer stdin exits cleanly when closed and rejects invalid input without disclosing it', async () => {
+  const {spawnSync} = require('node:child_process');
+  const modulePath = require.resolve('../windows/session.cjs');
+  const code = "require(process.argv[1]).fromInfer().catch(()=>process.exit(2))";
+  for (const [input, status] of [['',0], ['{"token":"session-test-secret"}\n',2]]) {
+    const child = spawnSync(process.execPath,['-e',code,modulePath],{input,encoding:'utf8',timeout:5000});
+    assert.equal(child.status,status);
+    assert.equal(child.stdout + child.stderr,'');
+  }
+});
