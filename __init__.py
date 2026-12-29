@@ -11,7 +11,7 @@ from aiohttp import web
 import folder_paths
 from nodes import LoadImage, SaveImage
 from server import PromptServer
-from .outbox import Outbox, tag_editor, editor_jobs
+from .outbox import Outbox, tag_editor, editor_jobs, paired_markers
 from .uploads import image_path, stored_images, Uploads
 from .retention import Storage
 from .upload_api import authorize as authorize_browser, install_uploads
@@ -55,7 +55,7 @@ NODE_CLASS_MAPPINGS = {"WiCiSaveImage": WiCiSaveImage, "WiCiLoadImage": WiCiLoad
 NODE_DISPLAY_NAME_MAPPINGS = {"WiCiSaveImage": "WiCi Save to Windows", "WiCiLoadImage": "WiCi Load Image"}
 
 
-def install(server, state, owner=None):
+def install(server, state, owner=None, *, markers=None):
     secret = (state / "receiver.key").read_text(encoding="ascii").strip()
     if len(secret) != 64:
         raise ValueError("Invalid WiCi receiver key")
@@ -89,7 +89,7 @@ def install(server, state, owner=None):
         if not hmac.compare_digest(signature, expected.encode()):
             raise web.HTTPForbidden()
         proof = hmac.new(secret.encode(), b"wici-workflows:" + nonce, "sha256").hexdigest()
-        return web.json_response({"proof": proof}, headers={"Cache-Control": "no-store"})
+        return web.json_response({"proof": proof, "instance": marker}, headers={"Cache-Control": "no-store"})
 
     async def monitor():
         while True:
@@ -127,7 +127,7 @@ def install(server, state, owner=None):
 
     # Public, operator-assigned routing marker. The pinned SSH tunnel authenticates
     # the peer. This value never authorizes a download or exposes a pairing secret.
-    marker = (state / 'instance').read_text().strip() if owner else os.getenv("WICI_TRANSFER_INSTANCE", "")
+    marker = markers[owner] if owner else os.getenv("WICI_TRANSFER_INSTANCE", "")
     if re.fullmatch("[a-f0-9]{32}", marker):
         @server.routes.get("/wici/transfer/instance")
         async def instance(request):
@@ -180,7 +180,9 @@ def install(server, state, owner=None):
 
 if os.getenv("WICI_ISOLATED_EDITOR") == "1":
     from .box_editor import attach
-    attach(PromptServer.instance, Path(os.environ["WICI_TRANSFER_STATE"]), install)
+    from functools import partial
+    state = Path(os.environ["WICI_TRANSFER_STATE"])
+    attach(PromptServer.instance, state, partial(install, markers=paired_markers(state)))
 elif os.getenv("WICI_TRANSFER_STATE"):
     install(PromptServer.instance, Path(os.environ["WICI_TRANSFER_STATE"]))
 else:

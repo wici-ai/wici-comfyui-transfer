@@ -25,7 +25,7 @@ async function fixture(t, port) {
     start: (reserved = '') => execFile(process.execPath, [
       '--require', require.resolve('./fixtures/receiver-startup.cjs'),
       require.resolve('../windows/receiver.cjs'), scope,
-    ], {cwd, timeout:10000, env:{...process.env, SystemRoot:cwd, TEST_RESERVED_PORT:reserved}}),
+    ], {cwd, timeout:10000, env:{...process.env, ...(process.platform === 'win32' ? {} : {SystemRoot:cwd}), TEST_RESERVED_PORT:reserved}}),
   };
 }
 
@@ -73,4 +73,22 @@ test('a redirected origin store is rejected before writing any claims', async t 
   await assert.rejects(claimOrigin(f.config, f.profile.port, f.scope, f.profile.instance),
     /Invalid origin store/);
   assert.deepEqual(await fs.readdir(other), []);
+});
+
+test('Infer mode requires a scope and a verified session before accessing a profile', async t => {
+  const cwd = await fs.mkdtemp(join(tmpdir(), 'wici-no-session-'));
+  t.after(() => fs.rm(cwd, {recursive:true, force:true}));
+  const launch = scope => {
+    const {spawnSync} = require('node:child_process');
+    return spawnSync(process.execPath,[require.resolve('../windows/receiver.cjs'),scope,'--infer-session'],
+      {cwd, input:'{"host":"127.0.0.1","token":"untrusted"}\n', encoding:'utf8',timeout:5000});
+  };
+  for (const [scope, error] of [['', /Missing Infer scope/], ['f'.repeat(64), /Missing verified session/]]) {
+    const child = launch(scope);
+    assert.equal(child.status,1);
+    assert.match(child.stderr,error);
+    assert.doesNotMatch(child.stderr,/untrusted|ENOENT/);
+    assert.equal(child.stdout,'');
+  }
+  assert.deepEqual(await fs.readdir(cwd),[]);
 });

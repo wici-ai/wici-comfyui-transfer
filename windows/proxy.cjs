@@ -18,7 +18,7 @@ function allowed(req) {
 
 // Verify the dedicated Box before granting its editor access to local files.
 // No bearer credential or proof is sent to the page.
-async function paired(port, secret) {
+async function paired(port, secret, expected) {
   const nonce = randomBytes(32).toString('hex');
   const mac = prefix => createHmac('sha256', secret).update(prefix + nonce).digest('hex');
   const origin = 'http://' + HOST + ':' + port;
@@ -28,9 +28,17 @@ async function paired(port, secret) {
     body: nonce + ':' + mac('wici-local:'),
   });
   if (!response.ok) { await response.body?.cancel(); return false; }
-  const {proof} = await response.json();
-  return typeof proof === 'string' && /^[0-9a-f]{64}$/.test(proof) &&
-    timingSafeEqual(Buffer.from(proof), Buffer.from(mac('wici-workflows:')));
+  const {proof, instance} = await response.json();
+  if (typeof proof !== 'string' || !/^[0-9a-f]{64}$/.test(proof) ||
+      !timingSafeEqual(Buffer.from(proof), Buffer.from(mac('wici-workflows:')))) return false;
+  if (expected === undefined) return true;
+  if (instance !== undefined) return instance === expected;
+  // Older relays expose the pairing marker only on the dedicated endpoint.
+  const marker = await fetch(origin + '/wici/transfer/instance', {
+    headers: {Authorization:'Bearer '+secret}, redirect:'error', signal:AbortSignal.timeout(5000),
+  });
+  if (!marker.ok) { await marker.body?.cancel(); return false; }
+  return (await marker.json()).instance === expected;
 }
 
 function forward(req, res, port, secret) {
@@ -99,6 +107,18 @@ function editor(root, secret, port = TUNNEL, client) {
   let current, run;
   const sessions = new Set();
   let openingUntil = 0;
+  let checking;
+  function disconnect() {
+    openingUntil = 0;
+    for (const socket of sessions) socket.destroy();
+  }
+  function verify() {
+    return checking ??= paired(port, secret, client?.instance)
+      .catch(() => false).then(ok => {
+        if (!ok) disconnect();
+        return ok;
+      }).finally(() => { checking = undefined; });
+  }
   const origin = 'http://' + HOST + ':' + port;
   const get = route => fetch(origin + route, {headers: {Authorization:'Bearer '+secret},redirect:'error',signal:AbortSignal.timeout(10000)});
   const server = http.createServer(async (req, res) => {
@@ -111,6 +131,7 @@ function editor(root, secret, port = TUNNEL, client) {
     // form submissions to an authenticated extension route.
     if (client && (req.headers['service-worker'] ||
         ['cross-site','same-site'].includes(req.headers['sec-fetch-site']))) return send(403);
+    if (client?.instance && !await verify()) return send(503);
     // A single native launch reservation spans both Infer views and the
     // delay before the browser establishes its editor WebSocket.
     if (client && req.url === '/wici/client/open-if-closed') {
@@ -129,7 +150,7 @@ function editor(root, secret, port = TUNNEL, client) {
       if (client && !['GET','HEAD'].includes(req.method) &&
           (!req.headers.origin || req.headers['sec-fetch-site'] !== 'same-origin')) return send(403);
       if (client && req.method === 'GET' && ['/wici/client/storage','/wici/client/models','/system_stats','/wici/transfer/instance'].includes(endpoint)) {
-        if (!await paired(port, secret)) return send(503);
+        if (!client.instance && !await verify()) return send(503);
         if (endpoint === '/wici/client/storage') {
           const r = await get('/wici/transfer/storage');
           if (!r.ok) {await r.body?.cancel(); return send(r.status);}
@@ -157,7 +178,7 @@ function editor(root, secret, port = TUNNEL, client) {
       if (client && ['POST','PUT'].includes(req.method) &&
           (endpoint === '/prompt' || endpoint === '/upload/image' || endpoint.startsWith('/wici/transfer/uploads'))) {
         if (!req.headers.origin || req.headers['sec-fetch-site'] !== 'same-origin') return send(403);
-        if (!await paired(port,secret)) return send(503);
+        if (!client.instance && !await verify()) return send(503);
         if (endpoint === '/prompt') {
           const data = JSON.parse((await readBody(req,LIMIT)).toString());
           if (!data.prompt || typeof data.prompt !== 'object') return send(400);
@@ -196,7 +217,7 @@ function editor(root, secret, port = TUNNEL, client) {
       if (req.headers['sec-fetch-site'] !== 'same-origin' ||
           (req.method !== 'GET' && !req.headers.origin)) return send(403);
       if (req.headers['content-encoding'] || Number(req.headers['content-length']) > LIMIT) return send(413);
-      if (!await paired(port, secret).catch(() => false)) return send(503, {error:'Box pairing unavailable'});
+      if (!client?.instance && !await verify()) return send(503, {error:'Box pairing unavailable'});
       if (req.method === 'POST' && !op.to) {
         const chunks = [];
         let total = 0;
@@ -218,7 +239,12 @@ function editor(root, secret, port = TUNNEL, client) {
       send(status, {error:e.status ? e.message : 'Workflow request failed'});
     }
   });
-  server.on('upgrade', (req, socket, head) => upgrade(req, socket, head, port, sessions, client && secret));
+  server.on('pairing-lost', disconnect);
+  server.on('upgrade', async (req, socket, head) => {
+    socket.on('error', () => socket.destroy());
+    if (client?.instance && !await verify()) return socket.destroy();
+    if (!socket.destroyed) upgrade(req, socket, head, port, sessions, client && secret);
+  });
   return server;
 }
 module.exports = {editor, PORT, TUNNEL, paired, stamp};
