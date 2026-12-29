@@ -122,3 +122,19 @@ test('a paired proxy rejects foreign browser contexts before contacting the tunn
   }
   assert.equal((await fetch(url,{method:'POST'})).status,403);
 });
+
+test('a paired editor fails closed when its tunnel is unavailable', async t => {
+  const {editor} = require('../windows/proxy.cjs');
+  const {once} = require('node:events');
+  const {randomBytes} = require('node:crypto');
+  const http = require('node:http');
+  const server = editor(tmpdir(), randomBytes(32).toString('hex'), 1,
+    {instance:randomBytes(16).toString('hex')});
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => server.close());
+  const origin = 'http://127.0.0.1:'+server.address().port;
+  assert.equal((await fetch(origin+'/history')).status,503);
+  const upgrade = http.get(origin+'/ws', {headers:{Origin:origin,Connection:'Upgrade',Upgrade:'websocket'}});
+  await assert.rejects(once(upgrade,'upgrade'),{code:'ECONNRESET'});
+});
