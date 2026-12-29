@@ -25,7 +25,7 @@ async function fixture(t, port) {
     start: (reserved = '') => execFile(process.execPath, [
       '--require', require.resolve('./fixtures/receiver-startup.cjs'),
       require.resolve('../windows/receiver.cjs'), scope,
-    ], {cwd, timeout:10000, env:{...process.env, SystemRoot:cwd, TEST_RESERVED_PORT:reserved}}),
+    ], {cwd, timeout:10000, env:{...process.env, ...(process.platform === 'win32' ? {} : {SystemRoot:cwd}), TEST_RESERVED_PORT:reserved}}),
   };
 }
 
